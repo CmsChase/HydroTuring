@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 env:
-  SOURCE: f8260bebba31eb50b68ea84f4970492f1c844828
+  SOURCE: 2cb426406800fa6ef85d04b5780872d29a6a6d83
   PROBE: mass/temperature-causality
   PYTHONDONTWRITEBYTECODE: '1'
 
@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [timing, container]
+        check: [gate, pytest, timing, container]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -34,6 +34,14 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE"
           test -z "$(find probes -type f -size +1M -not -name '*.md')"
+      - if: matrix.check == 'gate'
+        run: |
+          ht validate
+          ht gate
+      - if: matrix.check == 'pytest'
+        run: |
+          python scripts/site_standings.py --check
+          python -m pytest -q --tb=short
       - if: matrix.check == 'timing'
         name: Time all five seeds on two logical CPUs
         run: |
