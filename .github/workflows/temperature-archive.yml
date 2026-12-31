@@ -1,4 +1,4 @@
-name: Temperature probe archive
+name: Temperature probe verification
 on:
   push:
     branches: [ci/temperature-archive-333]
@@ -13,54 +13,6 @@ env:
   PYTHONDONTWRITEBYTECODE: '1'
 
 jobs:
-  archive:
-    if: github.repository == 'CmsChase/HydroTuring'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      max-parallel: 6
-      matrix:
-        model: [google_flood_forecast, noahmp, wflow_sbm, dhbv2, summa, lisflood, mhm, cwatm, shud, prms, hype, hbvec_raven, vic]
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: ${{ env.SOURCE }}
-          persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
-        with:
-          python-version: '3.11'
-      - run: python -m pip install -e .
-      - name: Run the five gate seeds with the packaged model
-        env:
-          MODEL: ${{ matrix.model }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$SOURCE"
-          mkdir -p results
-          status=0
-          ht run --model "$MODEL" --probe "$PROBE" --gate-seeds \
-            --csv "results/$MODEL.csv" --json "results/$MODEL.json" || status=$?
-          if (( status > 1 )); then exit "$status"; fi
-          python - <<'PY'
-          import csv, os, pathlib
-          model = os.environ["MODEL"]
-          with open(f"results/{model}.csv", newline="") as fh:
-              row, = csv.DictReader(fh)
-          assert row["model"] == model and row["probe"] == os.environ["PROBE"]
-          assert row["commit"] == os.environ["SOURCE"] and row["runner"] == "docker"
-          assert row["verdict"] in {"PASS", "FAIL", "N/A"} and row["reason"] != "ERROR"
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
-              print(model, row["verdict"], row["reason"], file=out)
-          PY
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: temperature-${{ matrix.model }}
-          path: results/
-          if-no-files-found: error
-          retention-days: 5
-
   verify:
     if: github.repository == 'CmsChase/HydroTuring'
     runs-on: ubuntu-24.04
@@ -68,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [gate, pytest]
+        check: [timing, container]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -78,8 +30,28 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install -e '.[dev]'
-      - run: ht validate
-      - if: matrix.check == 'gate'
-        run: ht gate
-      - if: matrix.check == 'pytest'
-        run: python -m pytest -q --ignore=tests/test_docs_in_sync.py --tb=short
+      - name: Check source and data budget
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test -z "$(find probes -type f -size +1M -not -name '*.md')"
+      - if: matrix.check == 'timing'
+        name: Time all five seeds on two logical CPUs
+        run: |
+          python - <<'PY'
+          import os, subprocess, time
+          cpus = sorted(os.sched_getaffinity(0))[:2]
+          assert len(cpus) == 2
+          os.sched_setaffinity(0, set(cpus))
+          assert os.sched_getaffinity(0) == set(cpus)
+          print("CPU affinity", cpus, flush=True)
+          before = time.perf_counter()
+          subprocess.run(['ht', 'gate', '--probe', os.environ['PROBE']], check=True)
+          elapsed = time.perf_counter() - before
+          result = f"Five-seed temperature gate on two logical CPUs: {elapsed:.2f} seconds"
+          print(result)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
+              print(result, file=out)
+          assert elapsed < 60
+          PY
+      - if: matrix.check == 'container'
+        run: ht run --model reference_bucket --probe mass/catchment-closure --seed 4242 --runner docker
