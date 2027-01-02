@@ -57,12 +57,19 @@ jobs:
             --csv "results/$MODEL.csv" --json "results/$MODEL.json" || status=$?
           if (( status > 1 )); then cat "results/$MODEL.json"; exit "$status"; fi
           python - <<'PY'
-          import csv, os
+          import csv, os, pathlib, subprocess
           model = os.environ["MODEL"]
           with open(f"results/{model}.csv", newline="") as fh:
               row, = csv.DictReader(fh)
           assert row["model"] == model and row["probe"] == os.environ["PROBE"]
-          assert row["commit"] == os.environ["SOURCE"] and row["runner"] == "docker"
+          # The in-run directory adjustment is a tracked change. Preserve the +dirty marker.
+          source = os.environ["SOURCE"]
+          fn = "models/hbvec_raven/Dockerfile"
+          assert subprocess.check_output(["git", "diff", "--name-only", source], text=True).splitlines() == [fn]
+          original = subprocess.check_output(["git", "show", source + ":" + fn])
+          assert pathlib.Path(fn).read_bytes() == original.replace(b"RavenTutorialFiles/Alouette2/", b"Alouette2/")
+          assert row["commit"] == source + "+dirty" and row["runner"] == "docker", row
+          print("Build-only adjustment recorded in the original report:", row["commit"])
           assert row["verdict"] in {"PASS", "FAIL", "N/A"} and row["reason"] != "ERROR"
           with open("models/result.csv", newline="") as f:
               expected, = [r for r in csv.DictReader(f) if r["model"] == model and r["probe"] == row["probe"]]
