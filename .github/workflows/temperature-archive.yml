@@ -1,4 +1,4 @@
-name: Temperature probe Docker recheck
+name: Check Raven with the current tutorial ZIP layout
 on:
   push:
     branches: [ci/temperature-archive-333]
@@ -38,6 +38,18 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE"
+          # The upstream ZIP no longer wraps Alouette2 inside RavenTutorialFiles/.
+          # Change only the two paths in this runner's checkout, preserving all four hashes.
+          test "$MODEL" = hbvec_raven
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("models/hbvec_raven/Dockerfile")
+          text = p.read_text()
+          assert text.count("RavenTutorialFiles/Alouette2/") == 2
+          assert text.count("sha256sum -c -") >= 4
+          p.write_text(text.replace("RavenTutorialFiles/Alouette2/", "Alouette2/"))
+          PY
+          git diff -- models/hbvec_raven/Dockerfile
           docker build --progress=plain -t "recheck-${MODEL}:local" -f "models/$MODEL/Dockerfile" "models/$MODEL"
           mkdir -p results
           status=0
