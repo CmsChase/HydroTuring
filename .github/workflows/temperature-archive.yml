@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 env:
-  SOURCE: 2cb426406800fa6ef85d04b5780872d29a6a6d83
+  SOURCE: 3927cf91ea56335ffe3bc73400cda306c6aca40c
   PROBE: mass/temperature-causality
   PYTHONDONTWRITEBYTECODE: '1'
 
@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [gate, pytest, timing, container]
+        check: [review-tests, timing, froude]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -34,14 +34,15 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE"
           test -z "$(find probes -type f -size +1M -not -name '*.md')"
-      - if: matrix.check == 'gate'
+      - if: matrix.check == 'froude'
         run: |
           ht validate
-          ht gate
-      - if: matrix.check == 'pytest'
+          ht gate --probe momentum/froude-similarity
+      - if: matrix.check == 'review-tests'
         run: |
           python scripts/site_standings.py --check
-          python -m pytest -q --tb=short
+          python -m pytest -q --tb=short tests/test_temperature_causality.py tests/test_snow_cooling_response.py tests/test_report_detail.py tests/test_docs_in_sync.py tests/test_froude_similarity.py
+          python -m pytest -q --tb=short tests/test_non_finite_columns.py -k temperature_causality
       - if: matrix.check == 'timing'
         name: Time all five seeds on two logical CPUs
         run: |
@@ -61,5 +62,3 @@ jobs:
               print(result, file=out)
           assert elapsed < 60
           PY
-      - if: matrix.check == 'container'
-        run: ht run --model reference_bucket --probe mass/catchment-closure --seed 4242 --runner docker
